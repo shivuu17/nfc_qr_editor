@@ -1,3 +1,4 @@
+const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
@@ -57,6 +58,29 @@ function getRequestOrigin(req) {
   return `${proto}://${host}`;
 }
 
+function originAllowedByConfig(origin, configuredList) {
+  if (!origin) return false;
+  if (configuredList.length === 0) return true;
+  const norm = normalizeOrigin(origin);
+  if (!norm) return false;
+  let host;
+  try {
+    host = new URL(norm).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return configuredList.some((entry) => {
+    const trimmed = entry.trim().toLowerCase();
+    if (!trimmed) return false;
+    if (trimmed === '*') return true;
+    if (trimmed.startsWith('https://*.') || trimmed.startsWith('http://*.')) {
+      const [proto, rest] = trimmed.split('://*.');
+      return norm.startsWith(`${proto}://`) && (host === rest || host.endsWith(`.${rest}`));
+    }
+    return normalizeOrigin(trimmed) === norm;
+  });
+}
+
 function buildExpectedOrigins(req, db, port) {
   const raw = db.getSettingsRaw();
   const origins = new Set();
@@ -66,6 +90,18 @@ function buildExpectedOrigins(req, db, port) {
   if (raw.canonical_origin) {
     const can = normalizeOrigin(raw.canonical_origin);
     if (can) origins.add(can);
+  }
+
+  if (process.env.PUBLIC_BASE_URL) {
+    const pub = normalizeOrigin(process.env.PUBLIC_BASE_URL);
+    if (pub) origins.add(pub);
+  }
+
+  if (process.env.FRONTEND_ORIGIN) {
+    for (const item of process.env.FRONTEND_ORIGIN.split(',')) {
+      const f = normalizeOrigin(item);
+      if (f) origins.add(f);
+    }
   }
 
   const proto = req.protocol || 'http';
@@ -95,12 +131,12 @@ function renderStatusPage({ title, heading, message, status = 200, destinationUr
   const destBlock = destinationUrl
     ? `
       <div class="dest-box">
-        <span class="dest-label">Opening your configured website:</span>
+        <span class="dest-label">Opening configured website:</span>
         <div class="dest-url">${safeDest}</div>
       </div>
       <a class="btn" href="${safeDest}" rel="noopener noreferrer">Open Website Now &rarr;</a>
     `
-    : `<a class="btn secondary" href="/">Open Tag Manager</a>`;
+    : `<a class="btn secondary" href="/">Go Back</a>`;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -110,7 +146,6 @@ function renderStatusPage({ title, heading, message, status = 200, destinationUr
   <title>${safeTitle}</title>
   ${redirectMeta}
   <style>
-    :root { color-scheme: dark; }
     * { box-sizing: border-box; }
     body {
       margin: 0;
@@ -118,94 +153,60 @@ function renderStatusPage({ title, heading, message, status = 200, destinationUr
       display: grid;
       place-items: center;
       padding: 24px;
-      font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
-      background: radial-gradient(circle at top, #1b254b 0%, #0b1020 65%);
-      color: #eef2ff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: #f6f7f9;
+      color: #101828;
     }
     .card {
       width: 100%;
-      max-width: 460px;
-      background: rgba(17, 24, 46, 0.9);
-      border: 1px solid rgba(129, 140, 248, 0.25);
-      border-radius: 20px;
-      padding: 28px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      max-width: 440px;
+      background: #ffffff;
+      border: 1px solid #e4e7ec;
+      border-radius: 12px;
+      padding: 24px;
       text-align: center;
     }
     .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 12px;
+      display: inline-block;
+      padding: 4px 10px;
       border-radius: 999px;
       font-size: 12px;
       font-weight: 600;
-      letter-spacing: 0.03em;
-      background: ${status >= 400 ? 'rgba(244, 63, 94, 0.16)' : 'rgba(16, 185, 129, 0.16)'};
-      color: ${status >= 400 ? '#fda4af' : '#6ee7b7'};
-      border: 1px solid ${status >= 400 ? 'rgba(244, 63, 94, 0.35)' : 'rgba(16, 185, 129, 0.35)'};
-      margin-bottom: 14px;
+      background: ${status >= 400 ? '#fef2f2' : '#ecfdf5'};
+      color: ${status >= 400 ? '#991b1b' : '#065f46'};
+      border: 1px solid ${status >= 400 ? '#fecaca' : '#a7f3d0'};
+      margin-bottom: 12px;
     }
-    h1 {
-      margin: 0 0 8px;
-      font-size: 22px;
-      line-height: 1.25;
-    }
-    .tag-name {
-      font-size: 14px;
-      color: #a5b4fc;
-      margin-bottom: 10px;
-      font-weight: 600;
-    }
-    p {
-      margin: 0 0 20px;
-      color: #cbd5e1;
-      font-size: 14px;
-      line-height: 1.5;
-    }
+    h1 { margin: 0 0 8px; font-size: 20px; }
+    .tag-name { font-size: 14px; color: #475467; margin-bottom: 8px; font-weight: 600; }
+    p { margin: 0 0 18px; color: #667085; font-size: 14px; }
     .dest-box {
       text-align: left;
-      background: rgba(15, 23, 42, 0.85);
-      border: 1px solid rgba(148, 163, 184, 0.2);
-      border-radius: 12px;
-      padding: 12px 14px;
-      margin-bottom: 18px;
+      background: #f9fafb;
+      border: 1px solid #e4e7ec;
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 16px;
     }
-    .dest-label {
-      display: block;
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: #94a3b8;
-      margin-bottom: 4px;
-    }
-    .dest-url {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 13px;
-      color: #93c5fd;
-      word-break: break-all;
-    }
+    .dest-label { display: block; font-size: 11px; text-transform: uppercase; color: #667085; margin-bottom: 4px; }
+    .dest-url { font-family: ui-monospace, Menlo, monospace; font-size: 13px; color: #2563eb; word-break: break-all; }
     .btn {
       display: inline-block;
       width: 100%;
-      padding: 12px 18px;
-      border-radius: 12px;
+      padding: 10px 16px;
+      border-radius: 8px;
       text-decoration: none;
       font-weight: 600;
       font-size: 14px;
-      background: linear-gradient(135deg, #6366f1, #3b82f6);
+      background: #111827;
       color: #ffffff;
     }
-    .btn.secondary {
-      background: rgba(148, 163, 184, 0.14);
-      color: #e2e8f0;
-      border: 1px solid rgba(148, 163, 184, 0.25);
-    }
+    .btn.secondary { background: #ffffff; color: #101828; border: 1px solid #d0d5dd; }
   </style>
 </head>
 <body>
   <main class="card">
-    <div class="badge">${status >= 400 ? 'Access Blocked' : 'Verified Redirect'}</div>
+    <div class="badge">${status >= 400 ? 'Blocked' : 'Verified Redirect'}</div>
     ${safeLabel ? `<div class="tag-name">${safeLabel}</div>` : ''}
     <h1>${safeHeading}</h1>
     <p>${safeMessage}</p>
@@ -217,7 +218,13 @@ function renderStatusPage({ title, heading, message, status = 200, destinationUr
 }
 
 function createApp(options = {}) {
-  const dbPath = options.dbPath || path.join(__dirname, 'data', 'nfc-qr.db');
+  const defaultDbPath = process.env.DB_PATH
+    ? process.env.DB_PATH
+    : process.env.DATA_DIR
+      ? path.join(process.env.DATA_DIR, 'nfc-qr.db')
+      : path.join(__dirname, 'data', 'nfc-qr.db');
+
+  const dbPath = options.dbPath || defaultDbPath;
   const seedDemo = options.seedDemo !== undefined ? options.seedDemo : true;
   const portHint = options.port || Number(process.env.PORT) || 3000;
 
@@ -226,28 +233,71 @@ function createApp(options = {}) {
   app.set('trust proxy', true);
   app.use(express.json({ limit: '1mb' }));
 
-  // Serve local jsQR library for offline/camera scanning
-  const jsqrPath = path.join(__dirname, 'node_modules', 'jsqr', 'dist', 'jsQR.js');
-  app.get('/vendor/jsQR.js', (_req, res) => {
-    res.sendFile(jsqrPath);
+  // CORS middleware for Vercel frontend <-> Render backend
+  const configuredCorsOrigins = (process.env.FRONTEND_ORIGIN || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  app.use((req, res, next) => {
+    const reqOrigin = req.headers.origin;
+    if (reqOrigin && originAllowedByConfig(reqOrigin, configuredCorsOrigins)) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    }
+    if (req.method === 'OPTIONS') {
+      return res.status(204).end();
+    }
+    return next();
   });
 
-  app.use(express.static(path.join(__dirname, 'public')));
+  // Optionally serve sibling ../frontend when running locally
+  const localFrontendDir = path.join(__dirname, '..', 'frontend');
+  const shouldServeFrontend =
+    process.env.SERVE_FRONTEND !== 'false' &&
+    fs.existsSync(path.join(localFrontendDir, 'index.html'));
+
+  if (shouldServeFrontend) {
+    app.use(express.static(localFrontendDir));
+  }
+
+  function extractToken(req) {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      return authHeader.slice(7).trim();
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    return cookies[SESSION_COOKIE] || '';
+  }
 
   function isAuthenticated(req) {
     const raw = db.getSettingsRaw();
     if (!raw.admin_pin_hash) return true;
-    const cookies = parseCookies(req.headers.cookie);
-    const token = cookies[SESSION_COOKIE];
+    const token = extractToken(req);
     return verifySessionToken(token, raw.session_secret);
   }
 
   function requireAdmin(req, res, next) {
     if (isAuthenticated(req)) return next();
     return res.status(401).json({
-      error: 'Admin PIN required. Unlock the web app to modify links or write tags.',
+      error: 'Admin PIN required. Unlock to modify links or write tags.',
       code: 'AUTH_REQUIRED'
     });
+  }
+
+  function setSessionCookie(res, req, token, maxAgeSeconds = 60 * 60 * 24 * 7) {
+    const isHttps =
+      req.secure ||
+      String(req.headers['x-forwarded-proto'] || '').includes('https');
+    const sameSite = isHttps ? 'None; Secure' : 'Lax';
+    const value = token ? encodeURIComponent(token) : '';
+    res.setHeader(
+      'Set-Cookie',
+      `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAgeSeconds}`
+    );
   }
 
   function getActiveBaseOrigin(req) {
@@ -256,15 +306,23 @@ function createApp(options = {}) {
       const normalized = normalizeOrigin(raw.canonical_origin);
       if (normalized) return normalized;
     }
+    if (process.env.PUBLIC_BASE_URL) {
+      const normalized = normalizeOrigin(process.env.PUBLIC_BASE_URL);
+      if (normalized) return normalized;
+    }
     return getRequestOrigin(req);
   }
+
+  // --- Health Check for Render ---
+  app.get('/health', (_req, res) => {
+    res.json({ ok: true, status: 'healthy', timestamp: new Date().toISOString() });
+  });
 
   // --- Auth Routes ---
   app.get('/api/auth/status', (req, res) => {
     const raw = db.getSettingsRaw();
-    const pinEnabled = Boolean(raw.admin_pin_hash);
     res.json({
-      pinEnabled,
+      pinEnabled: Boolean(raw.admin_pin_hash),
       authenticated: isAuthenticated(req)
     });
   });
@@ -272,25 +330,19 @@ function createApp(options = {}) {
   app.post('/api/auth/login', (req, res) => {
     const raw = db.getSettingsRaw();
     if (!raw.admin_pin_hash) {
-      return res.json({ ok: true, pinEnabled: false, authenticated: true });
+      return res.json({ ok: true, pinEnabled: false, authenticated: true, token: null });
     }
     const pin = String(req.body?.pin || '');
     if (!verifyPin(pin, raw.admin_pin_hash)) {
       return res.status(401).json({ error: 'Incorrect Admin PIN.' });
     }
     const token = signSessionToken(raw.session_secret);
-    res.setHeader(
-      'Set-Cookie',
-      `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 7}`
-    );
-    return res.json({ ok: true, pinEnabled: true, authenticated: true });
+    setSessionCookie(res, req, token);
+    return res.json({ ok: true, pinEnabled: true, authenticated: true, token });
   });
 
-  app.post('/api/auth/logout', (_req, res) => {
-    res.setHeader(
-      'Set-Cookie',
-      `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
-    );
+  app.post('/api/auth/logout', (req, res) => {
+    setSessionCookie(res, req, '', 0);
     res.json({ ok: true });
   });
 
@@ -298,11 +350,8 @@ function createApp(options = {}) {
     const newPin = req.body?.newPin !== undefined ? String(req.body.newPin).trim() : '';
     if (!newPin) {
       db.setSetting('admin_pin_hash', '');
-      res.setHeader(
-        'Set-Cookie',
-        `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
-      );
-      return res.json({ ok: true, pinEnabled: false, authenticated: true });
+      setSessionCookie(res, req, '', 0);
+      return res.json({ ok: true, pinEnabled: false, authenticated: true, token: null });
     }
     if (newPin.length < 4 || newPin.length > 32) {
       return res.status(400).json({ error: 'PIN must be between 4 and 32 characters.' });
@@ -310,11 +359,8 @@ function createApp(options = {}) {
     db.setSetting('admin_pin_hash', hashPin(newPin));
     const raw = db.getSettingsRaw();
     const token = signSessionToken(raw.session_secret);
-    res.setHeader(
-      'Set-Cookie',
-      `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 7}`
-    );
-    return res.json({ ok: true, pinEnabled: true, authenticated: true });
+    setSessionCookie(res, req, token);
+    return res.json({ ok: true, pinEnabled: true, authenticated: true, token });
   });
 
   // --- App Info & Settings ---
@@ -560,7 +606,6 @@ function createApp(options = {}) {
     const settings = db.getPublicSettings();
     const baseOrigin = getActiveBaseOrigin(req);
 
-    // 1. Check if this existing QR payload is already mapped to a link on this website
     const mappedExisting = db.getLinkByQrValue(payload);
     if (mappedExisting) {
       return res.json({
@@ -578,7 +623,6 @@ function createApp(options = {}) {
       });
     }
 
-    // 2. Check if it's a managed /r/<code> URL from this website
     const check = verifyManagedLink(payload, expectedOrigins);
     if (!check.isOwned) {
       return res.json({
@@ -655,7 +699,7 @@ function createApp(options = {}) {
     const expected = buildExpectedOrigins(req, db, portHint);
     const norm = normalizeOrigin(rawTarget);
     if (!norm || !expected.includes(norm)) {
-      return res.status(400).json({ error: 'Connect QR only encodes this web app origin.' });
+      return res.status(400).json({ error: 'Connect QR only encodes an allowed app origin.' });
     }
     const svg = await QRCode.toString(rawTarget, {
       type: 'svg',
@@ -756,7 +800,7 @@ function createApp(options = {}) {
           title: `Opening ${link.label}`,
           heading: 'Opening Configured Website',
           label: link.label,
-          message: 'This NFC/QR tag is verified by your web app and opens only the destination URL you set.',
+          message: 'This NFC/QR tag opens only the destination URL set by the owner.',
           status: 200,
           destinationUrl: urlCheck.normalizedUrl
         })
@@ -768,6 +812,16 @@ function createApp(options = {}) {
 
   app.get('/r/:code', handleRedirect);
   app.get('/go/:code', handleRedirect);
+
+  if (!shouldServeFrontend) {
+    app.get('/', (_req, res) => {
+      res.json({
+        service: 'nfc-qr-backend',
+        status: 'ok',
+        health: '/health'
+      });
+    });
+  }
 
   app.db = db;
   return app;
@@ -781,7 +835,7 @@ if (require.main === module) {
   const server = http.createServer(app);
   server.listen(PORT, HOST, () => {
     const lans = getLanAddresses();
-    console.log(`NFC & QR Rewriter running at http://localhost:${PORT}`);
+    console.log(`NFC & QR Backend running at http://localhost:${PORT}`);
     if (lans.length > 0) {
       console.log(`LAN URLs: ${lans.map((ip) => `http://${ip}:${PORT}`).join(', ')}`);
     }

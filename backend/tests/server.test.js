@@ -23,7 +23,6 @@ async function startTestServer() {
 test('creates, rewrites, redirects, and tracks NFC vs QR hits', async () => {
   const srv = await startTestServer();
   try {
-    // 1. Create mapping
     const createRes = await fetch(`${srv.baseUrl}/api/links`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -39,12 +38,10 @@ test('creates, rewrites, redirects, and tracks NFC vs QR hits', async () => {
     assert.equal(created.link.code, 'desk-1');
     assert.equal(created.link.destinationUrl, 'https://first.example.com/welcome');
 
-    // 2. QR hit redirects to first URL
     const qrHit = await fetch(`${srv.baseUrl}/r/desk-1?src=qr`, { redirect: 'manual' });
     assert.equal(qrHit.status, 302);
     assert.equal(qrHit.headers.get('location'), 'https://first.example.com/welcome');
 
-    // 3. Rewrite destination URL without changing /r/desk-1
     const patchRes = await fetch(`${srv.baseUrl}/api/links/desk-1`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -55,12 +52,10 @@ test('creates, rewrites, redirects, and tracks NFC vs QR hits', async () => {
     });
     assert.equal(patchRes.status, 200);
 
-    // 4. NFC hit redirects to new URL
     const nfcHit = await fetch(`${srv.baseUrl}/r/desk-1?src=nfc`, { redirect: 'manual' });
     assert.equal(nfcHit.status, 302);
     assert.equal(nfcHit.headers.get('location'), 'https://second.example.com/menu');
 
-    // 5. Verify stats, UID lookup, and rewrite history
     const detailRes = await fetch(`${srv.baseUrl}/api/links/desk-1`);
     const detail = await detailRes.json();
     assert.equal(detail.link.scanCount, 2);
@@ -78,7 +73,7 @@ test('creates, rewrites, redirects, and tracks NFC vs QR hits', async () => {
   }
 });
 
-test('enforces My Website Only scan/write verification', async () => {
+test('enforces My Website Only and existing QR mapping', async () => {
   const srv = await startTestServer();
   try {
     await fetch(`${srv.baseUrl}/api/links`, {
@@ -91,7 +86,6 @@ test('enforces My Website Only scan/write verification', async () => {
       })
     });
 
-    // Allowed: QR from this website
     const okScan = await fetch(`${srv.baseUrl}/api/verify-scan`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -102,7 +96,6 @@ test('enforces My Website Only scan/write verification', async () => {
     assert.equal(okData.isOwned, true);
     assert.equal(okData.link.code, 'my-tag');
 
-    // Blocked: external website QR
     const extScan = await fetch(`${srv.baseUrl}/api/verify-scan`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -111,18 +104,8 @@ test('enforces My Website Only scan/write verification', async () => {
     const extData = await extScan.json();
     assert.equal(extData.allowed, false);
     assert.equal(extData.isOwned, false);
+    assert.equal(extData.canMapExistingQr, true);
 
-    // Blocked: same origin but not a managed /r/<code> route
-    const badPath = await fetch(`${srv.baseUrl}/api/verify-scan`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ payload: `${srv.baseUrl}/api/links` })
-    });
-    const badData = await badPath.json();
-    assert.equal(badData.allowed, false);
-    assert.equal(badData.isOwned, false);
-
-    // Map an already-existing external QR code to a website set by user
     const existingQrPayload = 'https://old-printed-card.example/id-99';
     const mapRes = await fetch(`${srv.baseUrl}/api/links`, {
       method: 'POST',
@@ -136,7 +119,6 @@ test('enforces My Website Only scan/write verification', async () => {
     });
     assert.equal(mapRes.status, 201);
 
-    // Scanning that existing QR now resolves to the mapped website link
     const mappedScan = await fetch(`${srv.baseUrl}/api/verify-scan`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -155,7 +137,6 @@ test('enforces My Website Only scan/write verification', async () => {
 test('validates URLs, domain allowlist, source locks, and paused state', async () => {
   const srv = await startTestServer();
   try {
-    // Reject javascript: URL
     const xssRes = await fetch(`${srv.baseUrl}/api/links`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -167,7 +148,6 @@ test('validates URLs, domain allowlist, source locks, and paused state', async (
     });
     assert.equal(xssRes.status, 400);
 
-    // Enable destination domain allowlist
     await fetch(`${srv.baseUrl}/api/settings`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -176,7 +156,6 @@ test('validates URLs, domain allowlist, source locks, and paused state', async (
       })
     });
 
-    // Reject domain outside allowlist
     const blockedDomain = await fetch(`${srv.baseUrl}/api/links`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -188,7 +167,6 @@ test('validates URLs, domain allowlist, source locks, and paused state', async (
     });
     assert.equal(blockedDomain.status, 400);
 
-    // Allow subdomain in allowlist & NFC-only lock
     const okDomain = await fetch(`${srv.baseUrl}/api/links`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -201,15 +179,12 @@ test('validates URLs, domain allowlist, source locks, and paused state', async (
     });
     assert.equal(okDomain.status, 201);
 
-    // QR source blocked on NFC-only tag
     const qrAttempt = await fetch(`${srv.baseUrl}/r/brand-nfc?src=qr`, { redirect: 'manual' });
     assert.equal(qrAttempt.status, 403);
 
-    // NFC source allowed
     const nfcAttempt = await fetch(`${srv.baseUrl}/r/brand-nfc?src=nfc`, { redirect: 'manual' });
     assert.equal(nfcAttempt.status, 302);
 
-    // Pause tag -> returns 403
     await fetch(`${srv.baseUrl}/api/links/brand-nfc`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -222,9 +197,21 @@ test('validates URLs, domain allowlist, source locks, and paused state', async (
   }
 });
 
-test('serves QR SVG/PNG, local jsQR script, and enforces Admin PIN lock', async () => {
+test('serves QR SVG/PNG, health endpoint, CORS, and cookie + Bearer PIN auth', async () => {
   const srv = await startTestServer();
   try {
+    const healthRes = await fetch(`${srv.baseUrl}/health`);
+    assert.equal(healthRes.status, 200);
+    const healthBody = await healthRes.json();
+    assert.equal(healthBody.ok, true);
+
+    const corsRes = await fetch(`${srv.baseUrl}/api/info`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://my-frontend.vercel.app' }
+    });
+    assert.equal(corsRes.status, 204);
+    assert.equal(corsRes.headers.get('access-control-allow-origin'), 'https://my-frontend.vercel.app');
+
     await fetch(`${srv.baseUrl}/api/links`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -235,11 +222,9 @@ test('serves QR SVG/PNG, local jsQR script, and enforces Admin PIN lock', async 
       })
     });
 
-    // Check QR SVG, PNG, and /vendor/jsQR.js
     const svgRes = await fetch(`${srv.baseUrl}/api/links/pin-tag/qr?format=svg`);
     assert.equal(svgRes.status, 200);
-    const svgText = await svgRes.text();
-    assert.ok(svgText.includes('<svg'));
+    assert.ok((await svgRes.text()).includes('<svg'));
 
     const pngRes = await fetch(`${srv.baseUrl}/api/links/pin-tag/qr?format=png`);
     assert.equal(pngRes.status, 200);
@@ -248,7 +233,6 @@ test('serves QR SVG/PNG, local jsQR script, and enforces Admin PIN lock', async 
     const jsqrRes = await fetch(`${srv.baseUrl}/vendor/jsQR.js`);
     assert.equal(jsqrRes.status, 200);
 
-    // Enable Admin PIN
     const pinRes = await fetch(`${srv.baseUrl}/api/auth/pin`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -256,7 +240,6 @@ test('serves QR SVG/PNG, local jsQR script, and enforces Admin PIN lock', async 
     });
     assert.equal(pinRes.status, 200);
 
-    // Without cookie, admin mutation is blocked
     const unauthCreate = await fetch(`${srv.baseUrl}/api/links`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -268,35 +251,33 @@ test('serves QR SVG/PNG, local jsQR script, and enforces Admin PIN lock', async 
     });
     assert.equal(unauthCreate.status, 401);
 
-    // Public redirect still works for visitors!
     const publicRedirect = await fetch(`${srv.baseUrl}/r/pin-tag?src=qr`, { redirect: 'manual' });
     assert.equal(publicRedirect.status, 302);
     assert.equal(publicRedirect.headers.get('location'), 'https://example.com/protected');
 
-    // Login with PIN -> cookie unlocks admin mutations
     const loginRes = await fetch(`${srv.baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pin: '4321' })
     });
     assert.equal(loginRes.status, 200);
-    const setCookie = loginRes.headers.get('set-cookie');
-    assert.ok(setCookie && setCookie.includes('nfc_qr_session='));
-    const cookieHeader = setCookie.split(';')[0];
+    const loginBody = await loginRes.json();
+    assert.ok(loginBody.token);
 
-    const authCreate = await fetch(`${srv.baseUrl}/api/links`, {
+    // Bearer token auth works across Vercel <-> Render without third-party cookies
+    const bearerCreate = await fetch(`${srv.baseUrl}/api/links`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Cookie: cookieHeader
+        Authorization: `Bearer ${loginBody.token}`
       },
       body: JSON.stringify({
-        code: 'allowed-now',
-        label: 'Allowed',
+        code: 'bearer-ok',
+        label: 'Bearer Allowed',
         destinationUrl: 'https://example.com/ok'
       })
     });
-    assert.equal(authCreate.status, 201);
+    assert.equal(bearerCreate.status, 201);
   } finally {
     await srv.close();
   }

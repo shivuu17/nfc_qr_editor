@@ -34,10 +34,33 @@
     setTimeout(() => el.remove(), 3200);
   }
 
+  function getApiBase() {
+    const saved = (localStorage.getItem('nfc_qr_api_base') || '').trim();
+    const configured = (window.APP_CONFIG?.API_BASE_URL || '').trim();
+    return (saved || configured).replace(/\/+$/, '');
+  }
+
+  function apiUrl(path) {
+    const base = getApiBase();
+    return base ? `${base}${path}` : path;
+  }
+
+  function getAuthToken() {
+    return sessionStorage.getItem('nfc_qr_token') || '';
+  }
+
+  function setAuthToken(token) {
+    if (token) sessionStorage.setItem('nfc_qr_token', token);
+    else sessionStorage.removeItem('nfc_qr_token');
+  }
+
   async function api(url, options = {}) {
-    const res = await fetch(url, {
+    const token = getAuthToken();
+    const res = await fetch(apiUrl(url), {
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(options.headers || {})
       },
       ...options
@@ -139,10 +162,11 @@
     $('#modal-login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
-        await api('/api/auth/login', {
+        const loginRes = await api('/api/auth/login', {
           method: 'POST',
           body: JSON.stringify({ pin: $('#modal-pin-input').value })
         });
+        if (loginRes.token) setAuthToken(loginRes.token);
         closeModal();
         await refreshInfo();
         toast('Unlocked', 'success');
@@ -161,6 +185,7 @@
     }
     if (state.info.auth.authenticated) {
       await api('/api/auth/logout', { method: 'POST' });
+      setAuthToken('');
       await refreshInfo();
       toast('Locked');
     } else {
@@ -172,14 +197,14 @@
   $('#btn-mobile-connect').addEventListener('click', () => {
     const info = state.info;
     if (!info) return;
-    const url = info.lanUrls[0] || info.baseOrigin;
+    const url = info.lanUrls[0] || window.location.origin;
     openModal(
       'Open on Phone',
       `
       <div class="stack">
         <div class="qr-modal-card">
           <div>Scan with your phone camera</div>
-          <img src="/api/connect-qr?url=${encodeURIComponent(url)}" alt="Phone QR">
+          <img src="${esc(apiUrl(`/api/connect-qr?url=${encodeURIComponent(url)}`))}" alt="Phone QR">
           <code>${esc(url)}</code>
         </div>
         <div class="muted">
@@ -193,10 +218,15 @@
   // --- Settings Modal ---
   function openSettingsModal() {
     const s = state.info?.settings || {};
+    const currentApiBase = getApiBase();
     openModal(
       'Settings',
       `
       <form id="modal-settings-form" class="stack">
+        <div class="field">
+          <label for="set-api-base">Render Backend URL <span class="muted">(blank = same origin)</span></label>
+          <input id="set-api-base" type="url" value="${esc(currentApiBase)}" placeholder="https://your-backend.onrender.com">
+        </div>
         <label class="toggle-row">
           <div>
             <strong>My website only</strong>
@@ -229,6 +259,9 @@
 
     $('#modal-settings-form').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const nextApiBase = $('#set-api-base').value.trim().replace(/\/+$/, '');
+      if (nextApiBase) localStorage.setItem('nfc_qr_api_base', nextApiBase);
+      else localStorage.removeItem('nfc_qr_api_base');
       try {
         await api('/api/settings', {
           method: 'PATCH',
@@ -252,10 +285,11 @@
       e.preventDefault();
       try {
         const newPin = $('#set-pin-input').value.trim();
-        await api('/api/auth/pin', {
+        const pinRes = await api('/api/auth/pin', {
           method: 'POST',
           body: JSON.stringify({ newPin })
         });
+        setAuthToken(pinRes.token || '');
         await refreshInfo();
         closeModal();
         toast(newPin ? 'PIN saved' : 'PIN removed', 'success');
@@ -434,8 +468,8 @@
   });
 
   function openQrModal(link) {
-    const svgUrl = `/api/links/${encodeURIComponent(link.code)}/qr?format=svg&size=320`;
-    const pngUrl = `/api/links/${encodeURIComponent(link.code)}/qr?format=png&size=512`;
+    const svgUrl = apiUrl(`/api/links/${encodeURIComponent(link.code)}/qr?format=svg&size=320`);
+    const pngUrl = apiUrl(`/api/links/${encodeURIComponent(link.code)}/qr?format=png&size=512`);
     openModal(
       link.label,
       `
@@ -825,7 +859,8 @@
         $('#sim-ndef-url').value = state.links[0].nfcUrl;
       }
     } catch (err) {
-      toast(`Failed to load: ${err.message}`, 'error');
+      toast(`Backend not connected: ${err.message}. Set your Render Backend URL in Settings.`, 'error');
+      openSettingsModal();
     }
   }
 

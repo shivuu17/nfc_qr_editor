@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: nfc-qr-backend
+    runtime: node
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.18.0
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: DB_PATH
+        value: /opt/render/project/src/backend/data/nfc-qr.db

@@ -1,45 +1,60 @@
-# NFC & QR Rewriter Studio
+# NFC & QR Linker
 
-A full-stack web application for **dynamic NFC tag reading/writing**, **rewritable QR codes**, and **website-locked QR → NFC mapping**.
+Split into two deployment-ready folders:
 
-## How It Works
+- **`frontend/`** — Static web app for **Vercel**
+- **`backend/`** — Node.js + SQLite API and `/r/:code` redirect server for **Render**
 
-1. **Fixed Managed Tag URL (`/r/<code>`)**:
-   - Every QR code and NFC tag stores your website's managed URL (`<your-origin>/r/<code>`).
-   - In **Link Mapper**, you set which destination website URL `/r/<code>` opens.
-   - Change the destination URL anytime from the web app—your printed QR code and written NFC tag automatically open the new website without reprinting or rewriting.
-2. **Website-Locked QR → NFC Workflow (`Scan QR → Write NFC`)**:
-   - Scan a QR code using your camera or by uploading a QR image.
-   - With **My Website Only** enabled (ON by default), the app only unlocks QR codes belonging to your website and blocks external third-party QR codes from being written or opened.
-   - Edit the destination link or tap **Write to Physical NFC Tag** directly from the scanned QR.
-3. **NFC Reader & Writer + Desktop Simulator**:
-   - Reads physical NFC tags via the browser **Web NFC API (`NDEFReader`)** on Chrome for Android, recognizes your website tags (by URL or hardware UID), and writes only managed links from your website.
-   - Includes a **Desktop Virtual NFC Tag Simulator** for testing on Windows/macOS.
-4. **Security & Admin PIN**:
-   - Optional **Admin PIN** locks dashboard edits and NFC writes while keeping `/r/<code>` redirects working for visitors.
-   - Optional **Allowed Opening Websites** domain allowlist restricts where tags can redirect.
+## Project Structure
 
-## Running Locally
+```text
+├── frontend/          # Deploy on Vercel (Root Directory: frontend)
+│   ├── index.html
+│   ├── styles.css
+│   ├── app.js
+│   ├── config.js      # Set your Render backend URL here
+│   ├── vercel.json
+│   └── vendor/jsQR.js
+├── backend/           # Deploy on Render (Root Directory: backend)
+│   ├── server.js
+│   ├── package.json
+│   ├── .node-version  # Node 22.18.0 (required for node:sqlite)
+│   ├── src/
+│   ├── tests/
+│   └── data/          # gitignored SQLite database
+└── render.yaml
+```
+
+## Deploy Backend on Render
+
+1. Create a **New Web Service** on Render connected to this repository.
+2. Set **Root Directory** to `backend`.
+3. **Build Command:** `npm install`
+4. **Start Command:** `npm start`
+5. **Health Check Path:** `/health`
+6. Optional environment variables on Render:
+   - `FRONTEND_ORIGIN` — your Vercel URL (e.g. `https://your-app.vercel.app`)
+   - `DB_PATH` — path on a Render Persistent Disk (e.g. `/var/data/nfc-qr.db`) so your mappings persist across redeploys.
+
+## Deploy Frontend on Vercel
+
+1. Set your Render URL in [frontend/config.js](frontend/config.js) (`API_BASE_URL: 'https://your-backend.onrender.com'`), **or** configure it directly in the **Settings** modal after opening the deployed site.
+2. Create a **New Project** on Vercel connected to this repository.
+3. Set **Root Directory** to `frontend`.
+4. Leave Build Command empty (Framework Preset: **Other** / static) and deploy.
+
+## Run Locally
 
 ```bash
+cd backend
 npm start
 ```
 
-Then open [http://localhost:3000](http://localhost:3000).
+Open `http://localhost:3000` (when running locally, `backend/server.js` automatically serves `../frontend`).
 
-### Testing Real Physical NFC on Android Chrome
-
-The browser Web NFC API (`NDEFReader`) requires **Chrome on Android** over `https://` or `http://localhost`.
-
-- **USB option (easiest for local testing):** Connect your Android phone with USB debugging enabled, run:
-  ```bash
-  adb reverse tcp:3000 tcp:3000
-  ```
-  and open `http://localhost:3000` in Chrome on your Android phone.
-- **Production / LAN HTTPS:** Host the app behind an HTTPS reverse proxy (or Cloudflare/ngrok/Caddy) and set **Canonical Website Origin** in **Security & Logs**.
-
-## Running Tests
+## Run Backend Tests
 
 ```bash
+cd backend
 npm test
 ```
