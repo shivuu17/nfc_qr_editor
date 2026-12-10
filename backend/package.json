@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "express": "^5.3.0",
-    "nfc-qr-rewriter": "file:..",
     "qrcode": "^1.5.4"
   }
 }
