@@ -1,7 +1,7 @@
-// When deploying frontend to Vercel and backend to Render,
-// set API_BASE_URL to your Render service URL, for example:
-// API_BASE_URL: 'https://nfc-qr-backend.onrender.com'
-// Leave '' for local single-server development or Vercel rewrites.
+const isLocalHost =
+  window.location.hostname === 'localhost' ||
+  window.location.hostname === '127.0.0.1';
+
 window.APP_CONFIG = {
-  API_BASE_URL: ''
+  API_BASE_URL: isLocalHost ? '' : 'https://nfc-qr-editor.onrender.com'
 };
