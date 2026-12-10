@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NFC &amp; QR Linker</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="page">
+    <!-- Simple Header -->
+    <header class="header">
+      <div class="header-left">
+        <h1 class="site-title">NFC &amp; QR Linker</h1>
+        <span id="badge-site-lock" class="badge badge-green">My website only</span>
+      </div>
+
+      <div class="header-right">
+        <button id="btn-mobile-connect" class="btn btn-text btn-sm" type="button">Phone QR</button>
+        <button id="btn-open-settings" class="btn btn-text btn-sm" type="button">Settings</button>
+        <button id="btn-auth-action" class="btn btn-secondary btn-sm" type="button">Set PIN</button>
+      </div>
+    </header>
+
+    <!-- PIN Lock Notice -->
+    <div id="locked-banner" class="notice-bar hidden">
+      <span>Editing is locked. Enter your PIN to make changes or write NFC tags.</span>
+      <button id="btn-unlock-banner" class="btn btn-primary btn-sm" type="button">Unlock</button>
+    </div>
+
+    <!-- 3 Simple Tabs -->
+    <nav class="tabs" role="tablist" aria-label="Main sections">
+      <button class="tab active" data-tab="links" role="tab" aria-selected="true">My Links</button>
+      <button class="tab" data-tab="scan-qr" role="tab" aria-selected="false">Scan QR &rarr; NFC</button>
+      <button class="tab" data-tab="nfc" role="tab" aria-selected="false">NFC Read &amp; Write</button>
+    </nav>
+
+    <!-- TAB 1: MY LINKS -->
+    <section id="tab-links" class="panel active">
+      <div class="box">
+        <form id="form-create-link" class="add-bar">
+          <div class="field">
+            <label for="create-label">Name</label>
+            <input id="create-label" type="text" placeholder="e.g. Office Card" required>
+          </div>
+          <div class="field field-grow">
+            <label for="create-dest">Website URL</label>
+            <input id="create-dest" type="url" placeholder="https://yourwebsite.com" required>
+          </div>
+          <button class="btn btn-primary" type="submit">+ Add Link</button>
+        </form>
+      </div>
+
+      <div class="box">
+        <div class="list-top">
+          <h2>Saved Links</h2>
+          <input id="search-links" class="search-input" type="search" placeholder="Search...">
+        </div>
+        <div id="links-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SCAN QR -> WRITE NFC -->
+    <section id="tab-scan-qr" class="panel">
+      <div class="two-col">
+        <div class="box">
+          <h2>1. Scan QR Code</h2>
+          <p class="sub">Only QR codes from this website are accepted.</p>
+
+          <div class="cam-frame">
+            <video id="qr-video" playsinline muted class="hidden"></video>
+            <canvas id="qr-canvas" class="hidden"></canvas>
+            <div id="qr-placeholder" class="cam-empty">Camera is off</div>
+          </div>
+
+          <div class="btn-group">
+            <button id="btn-start-camera" class="btn btn-primary" type="button">Start Camera</button>
+            <button id="btn-stop-camera" class="btn btn-secondary hidden" type="button">Stop Camera</button>
+            <label class="btn btn-secondary">
+              Upload QR Image
+              <input id="qr-file-input" type="file" accept="image/*" hidden>
+            </label>
+          </div>
+
+          <form id="form-manual-qr" class="row-gap">
+            <input id="manual-qr-input" type="text" placeholder="Or paste QR link here...">
+            <button class="btn btn-secondary" type="submit">Check</button>
+          </form>
+        </div>
+
+        <div class="box">
+          <div class="list-top">
+            <h2>2. Edit Link &amp; Write NFC</h2>
+            <span id="scan-status-pill" class="badge">Waiting</span>
+          </div>
+
+          <div id="scan-empty-state" class="empty-msg">
+            Scan your QR code on the left to change its website link or write it onto an NFC tag.
+          </div>
+
+          <div id="scan-blocked-box" class="hidden">
+            <div class="alert-box alert-err">
+              <strong>Not mapped yet (original QR link is blocked)</strong>
+              <p id="scan-blocked-reason"></p>
+              <code id="scan-blocked-raw" class="code-block"></code>
+            </div>
+
+            <form id="form-map-existing-qr" class="stack">
+              <div class="field">
+                <label for="map-qr-label">Name for this existing QR</label>
+                <input id="map-qr-label" type="text" required placeholder="e.g. My Printed Card QR">
+              </div>
+              <div class="field">
+                <label for="map-qr-dest">Website URL it should open when scanned here</label>
+                <input id="map-qr-dest" type="url" required placeholder="https://yourwebsite.com">
+              </div>
+              <button class="btn btn-primary" type="submit">Save &amp; Map This QR</button>
+              <p class="muted" style="margin:0;">
+                Printed QR patterns cannot change for outside camera apps, but inside this web app (and on NFC tags you write from it) this QR will open only the link you set.
+              </p>
+            </form>
+          </div>
+
+          <div id="scan-verified-box" class="hidden">
+            <div class="alert-box alert-ok">
+              <strong id="sv-label">Verified Tag</strong>
+              <span id="sv-managed-url" class="muted"></span>
+            </div>
+
+            <form id="form-scan-rewrite" class="stack">
+              <div class="field">
+                <label for="sv-dest-input">Website URL to open</label>
+                <div class="row-gap">
+                  <input id="sv-dest-input" type="url" required placeholder="https://...">
+                  <button class="btn btn-primary" type="submit">Save</button>
+                </div>
+              </div>
+            </form>
+
+            <div class="nfc-write-box">
+              <div class="btn-group" style="margin-top:0;">
+                <a id="btn-scan-open-set-url" class="btn btn-secondary" target="_blank" rel="noopener noreferrer">
+                  Open Set Website
+                </a>
+                <button id="btn-scan-write-nfc" class="btn btn-primary" type="button" style="flex:1;">
+                  Write to NFC Tag
+                </button>
+              </div>
+              <div id="scan-nfc-feedback" class="feedback"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: NFC READ & WRITE -->
+    <section id="tab-nfc" class="panel">
+      <div class="two-col">
+        <div class="box">
+          <h2>Read NFC Tag</h2>
+          <p class="sub">Tap an NFC tag to see which website it opens.</p>
+          <div class="btn-group">
+            <button id="btn-nfc-read" class="btn btn-primary" type="button">Read NFC Tag</button>
+            <button id="btn-nfc-stop-read" class="btn btn-secondary hidden" type="button">Stop</button>
+          </div>
+          <div id="nfc-read-result" class="read-result hidden"></div>
+        </div>
+
+        <div class="box">
+          <h2>Write to NFC Tag</h2>
+          <p class="sub">Pick a link from your website and tap your NFC tag.</p>
+          <div class="stack">
+            <div class="field">
+              <label for="nfc-write-select">Choose link</label>
+              <select id="nfc-write-select"></select>
+            </div>
+            <button id="btn-nfc-write" class="btn btn-primary" type="button">Write to NFC Tag</button>
+            <div id="nfc-write-status" class="feedback"></div>
+          </div>
+        </div>
+      </div>
+
+      <details class="box sim-details">
+        <summary>Testing on desktop without a phone? Open NFC Simulator</summary>
+        <div class="sim-body">
+          <div class="two-col">
+            <div class="stack">
+              <div class="field">
+                <label for="sim-uid">Test tag ID</label>
+                <input id="sim-uid" type="text" value="04:A1:2B:C3:D4:E5:80">
+              </div>
+              <div class="field">
+                <label for="sim-ndef-url">Tag URL</label>
+                <input id="sim-ndef-url" type="text" placeholder="http://localhost:3000/r/welcome-tag?src=nfc">
+              </div>
+              <div class="btn-group">
+                <button id="btn-sim-tap-read" class="btn btn-secondary btn-sm" type="button">Simulate Read</button>
+                <button id="btn-sim-write-selected" class="btn btn-secondary btn-sm" type="button">Simulate Write</button>
+                <button id="btn-sim-foreign" class="btn btn-text btn-sm" type="button">Test Other Website</button>
+              </div>
+            </div>
+            <div id="nfc-activity-log" class="log-box">
+              <div class="muted">No test events yet.</div>
+            </div>
+          </div>
+        </div>
+      </details>
+    </section>
+  </div>
+
+  <!-- Clean Modal -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <h3 id="modal-title">Modal</h3>
+        <button id="modal-close" class="btn btn-text btn-sm" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toasts" aria-live="polite"></div>
+
+  <script src="/vendor/jsQR.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
